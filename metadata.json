@@ -1,0 +1,6 @@
+{
+  "name": "FleetCare - Gestão de Manutenção de Frota",
+  "description": "Sistema completo de gestão de manutenção preventiva de frotas com controle de troca de óleo, velas, correia dentada, estoque de peças e relatórios de custos mensais e anuais.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
