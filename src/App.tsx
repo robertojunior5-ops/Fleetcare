@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import {
-  INITIAL_DRIVERS,
-  INITIAL_FINES,
-  INITIAL_MAINTENANCE,
-  INITIAL_PARTS,
-  INITIAL_VEHICLES,
 } from './data/seedData';
 import {
   DEFAULT_PART_CATEGORIES,
@@ -89,22 +84,22 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [vehicles, setVehicles] = useState<Vehicle[]>(() =>
-    loadFromStorage(STORAGE_KEYS.vehicles, INITIAL_VEHICLES)
+    loadFromStorage(STORAGE_KEYS.vehicles, [])
   );
   const [drivers, setDrivers] = useState<Driver[]>(() =>
-    loadFromStorage(STORAGE_KEYS.drivers, INITIAL_DRIVERS)
+    loadFromStorage(STORAGE_KEYS.drivers, [])
   );
   const [parts, setParts] = useState<InventoryPart[]>(() =>
-    loadFromStorage(STORAGE_KEYS.parts, INITIAL_PARTS)
+    loadFromStorage(STORAGE_KEYS.parts, [])
   );
   const [partCategories, setPartCategories] = useState<PartCategory[]>(() =>
     loadFromStorage(STORAGE_KEYS.partCategories, DEFAULT_PART_CATEGORIES)
   );
   const [records, setRecords] = useState<MaintenanceRecord[]>(() =>
-    loadFromStorage(STORAGE_KEYS.records, INITIAL_MAINTENANCE)
+    loadFromStorage(STORAGE_KEYS.records, [])
   );
   const [fines, setFines] = useState<TrafficFine[]>(() =>
-    loadFromStorage(STORAGE_KEYS.fines, INITIAL_FINES)
+    loadFromStorage(STORAGE_KEYS.fines, [])
   );
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(() =>
     loadFromStorage<string | null>(STORAGE_KEYS.lastBackup, null)
@@ -592,25 +587,6 @@ export default function App() {
     showToast('Situação da multa atualizada.');
   };
 
-  const handleResetDemo = () => {
-    if (!currentUser?.permissions.actions.canManageBackup) return;
-    const demoData: FleetBackupData = {
-      vehicles: INITIAL_VEHICLES,
-      drivers: INITIAL_DRIVERS,
-      parts: INITIAL_PARTS,
-      partCategories: DEFAULT_PART_CATEGORIES,
-      records: INITIAL_MAINTENANCE,
-      fines: INITIAL_FINES,
-    };
-    setVehicles(demoData.vehicles);
-    setDrivers(demoData.drivers);
-    setParts(demoData.parts);
-    setPartCategories(demoData.partCategories);
-    setRecords(demoData.records);
-    setFines(demoData.fines);
-    void persistToSupabase('/api/fleet/sync', 'PUT', { mode: 'replace', data: demoData });
-    showToast('Dados iniciais da frota restaurados.');
-  };
 
   const handleClearAllData = () => {
     if (!currentUser?.permissions.actions.canManageBackup) return;
@@ -837,7 +813,6 @@ export default function App() {
               lastBackupAt={lastBackupAt}
               onBackupExported={handleBackupExported}
               onImportBackup={handleImportBackup}
-              onResetDemo={handleResetDemo}
               onClearAllData={handleClearAllData}
               onNotify={showToast}
               onCurrentUserUpdated={setCurrentUser}

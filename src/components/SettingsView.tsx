@@ -6,7 +6,6 @@ import {
   DatabaseBackup,
   Download,
   FileJson,
-  RotateCcw,
   Trash2,
   Upload,
   Users,
@@ -42,7 +41,6 @@ interface SettingsViewProps {
     mode: 'replace' | 'merge',
     importedAt: string
   ) => void;
-  onResetDemo: () => void;
   onClearAllData: () => void;
   onNotify: (msg: string) => void;
   onCurrentUserUpdated: (user: SystemUser) => void;
@@ -243,7 +241,6 @@ export function SettingsView({
   lastBackupAt,
   onBackupExported,
   onImportBackup,
-  onResetDemo,
   onClearAllData,
   onNotify,
   onCurrentUserUpdated,
@@ -270,7 +267,7 @@ export function SettingsView({
   const [importError, setImportError] = useState<string | null>(null);
   const [stagedBackup, setStagedBackup] = useState<StagedBackup | null>(null);
   const [restoreMode, setRestoreMode] = useState<RestoreMode>('replace');
-  const [confirmAction, setConfirmAction] = useState<'reset' | 'clear' | null>(null);
+  const [confirmAction, setConfirmAction] = useState<'clear' | null>(null);
 
   const currentCounts: Record<BackupModuleKey, number> = useMemo(
     () => ({
@@ -881,55 +878,11 @@ export function SettingsView({
                 Manutenção da Base Local
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Opções rápidas para restaurar os dados de demonstração ou iniciar o sistema sem
-                registros. Recomendamos exportar um backup antes de prosseguir.
+                Opção para iniciar o sistema sem registros. Recomendamos exportar um backup antes de prosseguir.
               </p>
             </div>
 
             <div className="divide-y divide-slate-100 dark:divide-slate-800 mt-2">
-              {/* Reset Demo Data */}
-              <div className="py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div>
-                  <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                    Restaurar dados iniciais de demonstração
-                  </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
-                    Substitui os dados atuais pelo conjunto padrão de veículos, motoristas, peças e
-                    ordens de serviço.
-                  </div>
-                </div>
-                {confirmAction === 'reset' ? (
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setConfirmAction(null)}
-                      className="px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onResetDemo();
-                        setConfirmAction(null);
-                      }}
-                      className="px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 dark:bg-blue-600 rounded-lg hover:bg-slate-800 dark:hover:bg-blue-700 whitespace-nowrap shrink-0"
-                    >
-                      Confirmar restauração
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmAction('reset')}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Restaurar dados iniciais</span>
-                  </button>
-                )}
-              </div>
-
               {/* Clear All Data */}
               <div className="pt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div>
