@@ -691,7 +691,7 @@ function sanitizeFinePayload(id: string, raw: Record<string, unknown>): TrafficF
   };
 }
 
-async function createAppServer() {
+export async function createApp() {
   const app = express();
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
@@ -1971,6 +1971,12 @@ async function createAppServer() {
     }
   });
 
+  return app;
+}
+
+async function createAppServer() {
+  const app = await createApp();
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1991,4 +1997,8 @@ async function createAppServer() {
   });
 }
 
-void createAppServer();
+// Only start a listening server when run directly (local/AI Studio).
+// On Vercel, api/index.ts imports createApp() as a serverless function.
+if (!process.env.VERCEL) {
+  void createAppServer();
+}
