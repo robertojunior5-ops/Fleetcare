@@ -143,19 +143,28 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/auth/status')
-      .then((res) => res.json())
-      .then((data: { needsSetup?: boolean }) => {
+    // Default to the normal login screen. Only show the first-admin setup
+    // screen when the server confirms it (needsSetup === true); retry a few
+    // times so a transient failure never sends an existing admin to setup.
+    const checkStatus = async (attempt: number): Promise<void> => {
+      try {
+        const res = await fetch('/api/auth/status', { cache: 'no-store' });
+        if (!res.ok) throw new Error(`status ${res.status}`);
+        const data = (await res.json()) as { needsSetup?: boolean; hasAdmin?: boolean };
         if (!active) return;
-        setNeedsSetup(Boolean(data.needsSetup));
-      })
-      .catch(() => {
+        setNeedsSetup(data.needsSetup === true && data.hasAdmin !== true);
+        setAuthReady(true);
+      } catch {
         if (!active) return;
+        if (attempt < 3) {
+          window.setTimeout(() => void checkStatus(attempt + 1), 1200 * attempt);
+          return;
+        }
         setNeedsSetup(false);
-      })
-      .finally(() => {
-        if (active) setAuthReady(true);
-      });
+        setAuthReady(true);
+      }
+    };
+    void checkStatus(1);
     return () => {
       active = false;
     };
