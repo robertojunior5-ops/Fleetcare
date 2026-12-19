@@ -1976,13 +1976,15 @@ export async function createApp() {
 
 async function createAppServer() {
   const app = await createApp();
+  let viteServer: { close: () => Promise<void> } | null = null;
 
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, allowedHosts: true },
       appType: 'spa',
     });
+    viteServer = vite;
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
@@ -1992,9 +1994,35 @@ async function createAppServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`FleetCare server listening on http://0.0.0.0:${PORT}`);
   });
+
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    console.error(`Failed to listen on 0.0.0.0:${PORT}:`, err.message);
+    process.exit(1);
+  });
+
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    server.close(async () => {
+      if (viteServer) {
+        await viteServer.close().catch(() => {});
+      }
+      process.exit(0);
+    });
+    // Force exit if connections hang during restart
+    const forceTimer = setTimeout(() => {
+      console.warn(`Forced exit after ${signal}`);
+      process.exit(0);
+    }, 3000);
+    forceTimer.unref();
+  };
+
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
 }
 
 // Only start a listening server when run directly (local/AI Studio).
