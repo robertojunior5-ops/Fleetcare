@@ -1,4 +1,4 @@
-import { ChangeEvent, DragEvent, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, DragEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -10,6 +10,10 @@ import {
   Upload,
   Users,
   X,
+  Palette,
+  CloudUpload,
+  CloudDownload,
+  RefreshCw,
 } from 'lucide-react';
 import {
   Driver,
@@ -24,6 +28,7 @@ import {
 } from '../types/fleet';
 import { sanitizeSafeImageDataUrl } from '../utils/formatters';
 import { UsersManagementTab } from './UsersManagementTab';
+import { FLEET_THEMES, FleetThemeId } from '../theme';
 
 interface SettingsViewProps {
   authToken: string;
@@ -44,9 +49,12 @@ interface SettingsViewProps {
   onClearAllData: () => void;
   onNotify: (msg: string) => void;
   onCurrentUserUpdated: (user: SystemUser) => void;
+  themeId: FleetThemeId;
+  onThemeChange: (id: FleetThemeId) => void;
+  authTokenForBackup?: string;
 }
 
-type SettingsTab = 'usuarios' | 'backup';
+type SettingsTab = 'usuarios' | 'backup' | 'aparencia';
 type BackupModuleKey = keyof FleetBackupData;
 type RestoreMode = 'replace' | 'merge';
 
@@ -244,6 +252,8 @@ export function SettingsView({
   onClearAllData,
   onNotify,
   onCurrentUserUpdated,
+  themeId,
+  onThemeChange,
 }: SettingsViewProps) {
   const canManageUsers = currentUser.permissions.actions.canManageUsers;
   const canManageBackup = currentUser.permissions.actions.canManageBackup;
@@ -268,6 +278,50 @@ export function SettingsView({
   const [stagedBackup, setStagedBackup] = useState<StagedBackup | null>(null);
   const [restoreMode, setRestoreMode] = useState<RestoreMode>('replace');
   const [confirmAction, setConfirmAction] = useState<'clear' | null>(null);
+  const [cloudBackups, setCloudBackups] = useState<any[]>([]);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudPreview, setCloudPreview] = useState<any | null>(null);
+  const loadCloud = useCallback(async () => {
+    try {
+      const res = await fetch('/api/fleet/backups', { headers: { Authorization: `Bearer ${authToken}` } });
+      const data = await res.json();
+      if (!res.ok) { setCloudError(data.error || 'Backup em nuvem indisponível.'); return; }
+      setCloudError(null); setCloudBackups(data.backups || []);
+    } catch { setCloudError('Falha ao conectar para listar backups em nuvem.'); }
+  }, [authToken]);
+  useEffect(() => { if (canManageBackup) void loadCloud(); }, [canManageBackup, loadCloud]);
+  const createCloud = async (kind: 'manual'|'safety' = 'manual') => {
+    setCloudBusy(true);
+    try {
+      const res = await fetch('/api/fleet/backups', { method:'POST', headers:{'Content-Type':'application/json',Authorization:`Bearer ${authToken}`}, body: JSON.stringify({ label: kind==='safety' ? 'Segurança automática antes de importar' : 'Backup manual em nuvem', kind }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Erro ao criar backup em nuvem.');
+      onNotify('Backup salvo na nuvem.'); await loadCloud(); return true;
+    } catch (e:any) { setCloudError(e.message); onNotify(e.message); return false; } finally { setCloudBusy(false); }
+  };
+  const restoreCloud = async (backup:any) => {
+    if (!window.confirm(`Restaurar o backup de ${formatTimestampBR(backup.createdAt)}? Um backup de segurança do estado atual será criado antes.`)) return;
+    setCloudBusy(true);
+    try {
+      const res = await fetch(`/api/fleet/backups/${encodeURIComponent(backup.id)}/restore`, { method:'POST', headers:{'Content-Type':'application/json',Authorization:`Bearer ${authToken}`}, body: JSON.stringify({mode:restoreMode}) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Erro ao restaurar backup.');
+      onNotify('Backup em nuvem restaurado. Recarregue a página para ver os dados.'); await loadCloud();
+    } catch(e:any){ onNotify(e.message); } finally { setCloudBusy(false); }
+  };
+  const downloadCloud = async (backup:any) => {
+    const res = await fetch(`/api/fleet/backups/${encodeURIComponent(backup.id)}`, { headers:{Authorization:`Bearer ${authToken}`} });
+    const payload = await res.json(); if(!res.ok){ onNotify(payload.error||'Erro ao baixar backup.'); return; }
+    const blob = new Blob([JSON.stringify({schema:'fleetcare-backup',version:1,exportedAt:backup.createdAt,data:payload.data},null,2)],{type:'application/json'});
+    const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=`fleetcare-backup-nuvem-${backup.id}.json`; a.click(); URL.revokeObjectURL(url);
+  };
+  const deleteCloud = async (backup:any) => {
+    if(!window.confirm('Excluir este backup em nuvem?')) return;
+    const res=await fetch(`/api/fleet/backups/${encodeURIComponent(backup.id)}`,{method:'DELETE',headers:{Authorization:`Bearer ${authToken}`}});
+    if(!res.ok){ const d=await res.json().catch(()=>({})); onNotify(d.error||'Erro ao excluir backup.'); return; }
+    onNotify('Backup em nuvem excluído.'); await loadCloud();
+  };
 
   const currentCounts: Record<BackupModuleKey, number> = useMemo(
     () => ({
@@ -424,8 +478,9 @@ export function SettingsView({
     }
   };
 
-  const handleConfirmImport = () => {
+  const handleConfirmImport = async () => {
     if (!stagedBackup) return;
+    await createCloud('safety');
     onImportBackup(stagedBackup.data, restoreMode, new Date().toISOString());
     setStagedBackup(null);
     setImportError(null);
@@ -440,16 +495,18 @@ export function SettingsView({
   }, [stagedBackup]);
 
   const effectiveTab: SettingsTab =
-    activeTab === 'usuarios' && !canManageUsers
-      ? 'backup'
-      : activeTab === 'backup' && !canManageBackup && canManageUsers
-        ? 'usuarios'
-        : activeTab;
+    activeTab === 'aparencia'
+      ? 'aparencia'
+      : activeTab === 'usuarios' && !canManageUsers
+        ? 'backup'
+        : activeTab === 'backup' && !canManageBackup && canManageUsers
+          ? 'usuarios'
+          : activeTab;
 
   return (
     <div className="space-y-6">
       {/* Sub-navigation Menu inside Configurações */}
-      {(canManageUsers || canManageBackup) && (
+      {(
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2 flex flex-wrap items-center gap-1.5 w-fit">
           {canManageUsers && (
             <button
@@ -479,10 +536,28 @@ export function SettingsView({
               <span>Backup e Dados</span>
             </button>
           )}
+          <button type="button" onClick={() => setActiveTab('aparencia')} className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${effectiveTab==='aparencia'?'bg-slate-900 dark:bg-blue-600 text-white':'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>
+            <Palette className="w-4 h-4" aria-hidden="true" /><span>Aparência/Tema</span>
+          </button>
         </div>
       )}
 
-      {!canManageUsers && !canManageBackup && (
+      {effectiveTab === 'aparencia' && (
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white">Aparência / Tema</h2>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">Escolha um dos cinco temas. A escolha fica salva neste aparelho e o botão claro/escuro continua funcionando.</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-5">
+            {FLEET_THEMES.map(t=>(
+              <button key={t.id} type="button" onClick={()=>onThemeChange(t.id)} className={`text-left rounded-xl border-2 p-4 min-h-[112px] ${themeId===t.id?'border-blue-600':'border-slate-200 dark:border-slate-700'}`} style={{background:t.bg,color:t.text}}>
+                <div className="flex gap-2 mb-3"><span className="w-8 h-8 rounded" style={{background:t.panel,border:`2px solid ${t.accent}`}} /><span className="w-8 h-8 rounded" style={{background:t.accent}} /></div>
+                <div className="font-semibold text-sm">{t.name}{themeId===t.id?' · ativo':''}</div>
+                <div className="text-xs opacity-80 mt-1">{t.description}</div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      {!canManageUsers && !canManageBackup && effectiveTab !== 'aparencia' && (
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center text-sm text-slate-500 dark:text-slate-400">
           Seu perfil possui acesso apenas de visualização às configurações do sistema.
         </section>
@@ -859,7 +934,7 @@ export function SettingsView({
                     </button>
                     <button
                       type="button"
-                      onClick={handleConfirmImport}
+                      onClick={() => void handleConfirmImport()}
                       className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-slate-900 dark:bg-blue-600 rounded-lg hover:bg-slate-800 dark:hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
                     >
                       <Check className="w-4 h-4" aria-hidden="true" />
@@ -870,6 +945,37 @@ export function SettingsView({
               )}
             </section>
           </div>
+
+
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+              <div><h3 className="text-base font-semibold text-slate-900 dark:text-white">Backup em Nuvem</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Histórico salvo no Supabase. Restaurar cria antes um backup de segurança do estado atual.</p></div>
+              <div className="flex gap-2">
+                <button type="button" onClick={()=>void loadCloud()} className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium border border-slate-300 dark:border-slate-700 rounded-lg"><RefreshCw className="w-4 h-4"/>Atualizar</button>
+                <button type="button" disabled={cloudBusy} onClick={()=>void createCloud('manual')} className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg disabled:opacity-50"><CloudUpload className="w-4 h-4"/>Salvar backup em nuvem agora</button>
+              </div>
+            </div>
+            {cloudError && <div className="mt-4 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">{cloudError}</div>}
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {cloudBackups.length===0 && !cloudError && <p className="py-6 text-sm text-slate-500">Nenhum backup em nuvem ainda.</p>}
+              {cloudBackups.map((b:any)=>(
+                <div key={b.id} className="py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-slate-900 dark:text-slate-100">{String(b.label || 'Backup')} {b.kind==='safety'?'· segurança':''}</div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">{formatTimestampBR(b.createdAt)} · por {String(b.createdBy || '—')} · {Object.entries(b.counts||{}).map(([k,v])=>`${k}: ${String(v)}`).join(' · ')}</div>
+                    {cloudPreview?.id===b.id && <div className="text-xs mt-2 text-slate-600 dark:text-slate-300">Pré-visualização: {String(Object.values(b.counts||{}).reduce((a:number,n:any)=>a+Number(n||0),0))} registros. Use Restaurar para aplicar com backup de segurança prévio.</div>}
+                  </div>
+                  <div className="flex flex-wrap gap-2 shrink-0">
+                    <button type="button" onClick={()=>setCloudPreview(cloudPreview?.id===b.id?null:b)} className="px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg">Pré-visualizar</button>
+                    <button type="button" onClick={()=>void downloadCloud(b)} className="inline-flex items-center gap-1 px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg"><CloudDownload className="w-4 h-4"/>Baixar</button>
+                    <button type="button" disabled={cloudBusy} onClick={()=>void restoreCloud(b)} className="px-3 py-2 text-xs font-semibold text-white bg-slate-900 dark:bg-blue-600 rounded-lg disabled:opacity-50">Restaurar</button>
+                    <button type="button" onClick={()=>void deleteCloud(b)} className="px-3 py-2 text-xs text-red-600 border border-red-200 dark:border-red-900 rounded-lg">Excluir</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
 
           {/* Local Data Maintenance */}
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">

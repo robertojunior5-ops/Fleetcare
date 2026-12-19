@@ -34,6 +34,8 @@ import { SettingsView } from './components/SettingsView';
 import { MaintenanceModal } from './components/MaintenanceModal';
 import { OdometerModal } from './components/OdometerModal';
 import { DriverModal } from './components/DriverModal';
+import { applyFleetTheme, FleetThemeId, getFleetTheme } from './theme';
+import { BottomNav } from './components/BottomNav';
 
 const STORAGE_KEYS = {
   vehicles: 'fleetcare_vehicles_v2',
@@ -44,6 +46,7 @@ const STORAGE_KEYS = {
   fines: 'fleetcare_fines_v1',
   lastBackup: 'fleetcare_last_backup_v1',
   theme: 'fleetcare_theme_v1',
+  themeId: 'fleetcare_theme_id_v1',
 };
 
 function loadFromStorage<T>(key: string, fallback: T): T {
@@ -68,10 +71,15 @@ const SECTION_ORDER: NavSection[] = [
 ];
 
 export default function App() {
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+  const [themeId, setThemeId] = useState<FleetThemeId>(() => {
+    const savedId = loadFromStorage<string>(STORAGE_KEYS.themeId, '');
+    if (savedId) return getFleetTheme(savedId).id;
     const saved = loadFromStorage<'light' | 'dark'>(STORAGE_KEYS.theme, 'light');
-    return saved === 'dark' ? 'dark' : 'light';
+    return saved === 'dark' ? 'grafite-azul' : 'claro-moderno';
   });
+  const theme = getFleetTheme(themeId).mode;
+  const setTheme = (mode: 'light' | 'dark') =>
+    setThemeId(mode === 'light' ? 'claro-moderno' : themeId === 'claro-moderno' ? 'grafite-azul' : themeId);
 
   // Auth session held strictly in React memory
   const [authToken, setAuthToken] = useState<string | null>(null);
@@ -128,13 +136,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
+    applyFleetTheme(getFleetTheme(themeId));
     try {
       localStorage.setItem(STORAGE_KEYS.theme, JSON.stringify(theme));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [theme]);
+      localStorage.setItem(STORAGE_KEYS.themeId, JSON.stringify(themeId));
+    } catch {}
+  }, [theme, themeId]);
 
   useEffect(() => {
     let active = true;
@@ -681,7 +688,7 @@ export default function App() {
       <LoginView
         needsSetup={needsSetup}
         theme={theme}
-        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
         onAuthenticated={handleAuthenticated}
       />
     );
@@ -816,11 +823,15 @@ export default function App() {
               onClearAllData={handleClearAllData}
               onNotify={showToast}
               onCurrentUserUpdated={setCurrentUser}
+              themeId={themeId}
+              onThemeChange={setThemeId}
+              authTokenForBackup={authToken}
             />
           )}
         </main>
       </div>
 
+      <BottomNav activeSection={activeSection} allowedSections={currentUser.permissions.sections} onSelectSection={setActiveSection} onOpenMenu={() => setMobileMenuOpen(true)} alertCount={alertCount} />
       {/* Modals */}
       {maintenanceModalState.open && canEdit && (
         <MaintenanceModal

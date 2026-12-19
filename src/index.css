@@ -40,3 +40,26 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Fleetcare themes + mobile */
+:root{--fc-bg:#0f172a;--fc-panel:#1e293b;--fc-text:#e2e8f0;--fc-accent:#38bdf8}
+html[data-theme] body{background:var(--fc-bg)!important;color:var(--fc-text)}
+html[data-theme] .bg-slate-50,html[data-theme] .dark\:bg-slate-950{background-color:var(--fc-bg)!important}
+html[data-theme] .bg-white,html[data-theme] .dark\:bg-slate-900{background-color:var(--fc-panel)!important}
+html[data-theme] .bg-slate-900{background-color:var(--fc-panel)!important}
+html[data-theme] .bg-blue-600,html[data-theme] .dark\:bg-blue-600{background-color:var(--fc-accent)!important;color:#fff!important}
+html[data-theme] .text-blue-600,html[data-theme] .dark\:text-blue-400,html[data-theme] .text-blue-400{color:var(--fc-accent)!important}
+html[data-theme] .border-blue-600{border-color:var(--fc-accent)!important}
+html,body{overflow-x:hidden;max-width:100%}
+img,table{max-width:100%}
+@media (max-width:1023px){
+  button,a,input,select,textarea{min-height:44px}
+  input,select,textarea{font-size:16px!important}
+  main{padding-bottom:6.5rem!important}
+  .overflow-x-auto{overflow-x:hidden!important}
+  main table{display:block;width:100%}
+  main thead{display:none}
+  main tbody,main tr,main td{display:block;width:100%}
+  main tr{padding:.75rem 0;border-bottom:1px solid rgba(148,163,184,.25)}
+  main td{padding:.35rem 1rem!important;white-space:normal!important;word-break:break-word}
+}

@@ -278,6 +278,12 @@ export function UsersManagementTab({
     }
   };
 
+  const formatLastLogin = (u: SystemUser): string => {
+    if (!u.lastLoginAt) return '—';
+    const d = new Date(u.lastLoginAt);
+    if (Number.isNaN(d.getTime()) || d.getTime() <= 0) return '—';
+    return new Intl.DateTimeFormat('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(d);
+  };
   const formatActionSummary = (u: SystemUser): string => {
     const flags: string[] = [];
     if (u.permissions.actions.canEdit) flags.push('Edição');
@@ -350,19 +356,20 @@ export function UsersManagementTab({
                 <th className="py-3 px-4">Abas Liberadas</th>
                 <th className="py-3 px-4">Permissões</th>
                 <th className="py-3 px-4">Situação</th>
+                <th className="py-3 px-4">Último acesso</th>
                 <th className="py-3 px-6 text-right">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-sm">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="py-10 px-6 text-center text-slate-500 dark:text-slate-400">
+                  <td colSpan={7} className="py-10 px-6 text-center text-slate-500 dark:text-slate-400">
                     Carregando usuários...
                   </td>
                 </tr>
               ) : users.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 px-6 text-center text-slate-500 dark:text-slate-400">
+                  <td colSpan={7} className="py-10 px-6 text-center text-slate-500 dark:text-slate-400">
                     Nenhum usuário cadastrado no armazenamento local do servidor.
                   </td>
                 </tr>
@@ -428,6 +435,7 @@ export function UsersManagementTab({
                           </span>
                         )}
                       </td>
+                      <td className="py-3.5 px-4 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">{formatLastLogin(user)}</td>
                       <td className="py-3.5 px-6 text-right whitespace-nowrap">
                         {confirmDeleteId === user.id ? (
                           <div className="inline-flex items-center gap-1.5">

@@ -173,3 +173,19 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   public.fleet_fines
 TO service_role;
 
+
+-- Migração: último acesso + backups em nuvem
+ALTER TABLE public.fleet_users ADD COLUMN IF NOT EXISTS last_login_at timestamptz;
+CREATE TABLE IF NOT EXISTS public.fleet_backups (
+  id text PRIMARY KEY,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  created_by text NOT NULL DEFAULT '',
+  label text NOT NULL DEFAULT '',
+  kind text NOT NULL DEFAULT 'manual',
+  counts jsonb NOT NULL DEFAULT '{}'::jsonb,
+  data jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fleet_backups_created ON public.fleet_backups (created_at DESC);
+ALTER TABLE public.fleet_backups ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.fleet_backups FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.fleet_backups TO service_role;

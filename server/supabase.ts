@@ -426,6 +426,7 @@ function mapUserToRow(u: StoredUserRecord, includeAuthColumns = true): Record<st
   if (includeAuthColumns) {
     if (u.email !== undefined) row.email = u.email;
     if (u.authUserId !== undefined) row.auth_user_id = u.authUserId;
+    if (u.lastLoginAt !== undefined) row.last_login_at = u.lastLoginAt;
   }
   return row;
 }
@@ -443,6 +444,7 @@ function mapRowToUser(row: Record<string, unknown>): StoredUserRecord {
     passwordHash: String(row.password_hash ?? ''),
     passwordSalt: String(row.password_salt ?? ''),
     createdAt: String(row.created_at ?? new Date().toISOString()),
+    lastLoginAt: (() => { const v = row.last_login_at ? String(row.last_login_at) : null; const t = v ? Date.parse(v) : NaN; return v && Number.isFinite(t) && t > 0 ? v : null; })(),
   };
 }
 
@@ -1517,4 +1519,41 @@ export async function syncFleetDataInSupabase(
   if (incoming.fines) {
     await replaceTable('fleet_fines', incoming.fines.map(mapFineToRow));
   }
+}
+
+
+// --- Cloud backups (fleet_backups) ---
+export interface CloudBackupMeta { id: string; createdAt: string; createdBy: string; label: string; kind: string; counts: Record<string, number>; }
+function backupCounts(data: FleetBackupData): Record<string, number> {
+  return { vehicles: data.vehicles.length, drivers: data.drivers.length, records: data.records.length, parts: data.parts.length, partCategories: data.partCategories.length, fines: data.fines.length };
+}
+function requireBackupClient() {
+  const cfg = getSupabaseConfig(); const client = getSupabaseClient();
+  if (!cfg || !client || !cfg.hasServiceRole) throw new Error('Backup em nuvem requer Supabase configurado com service role no servidor.');
+  return client;
+}
+export async function createCloudBackup(data: FleetBackupData, createdBy: string, label: string, kind = 'manual'): Promise<CloudBackupMeta> {
+  const client = requireBackupClient();
+  const row = { id: `bkp-${Date.now()}-${Math.random().toString(36).slice(2,10)}`, created_by: createdBy, label: label.slice(0,120), kind, counts: backupCounts(data), data };
+  const { data: inserted, error } = await client.from('fleet_backups').insert(row).select('id,created_at,created_by,label,kind,counts').single();
+  if (error) throw new Error(isMissingTableError(error) ? 'Tabela fleet_backups ainda não criada. Execute a migração em supabase/schema.sql no Supabase.' : formatSupabaseError(error));
+  return { id: String(inserted.id), createdAt: String(inserted.created_at), createdBy: String(inserted.created_by ?? ''), label: String(inserted.label ?? ''), kind: String(inserted.kind ?? 'manual'), counts: (inserted.counts as Record<string,number>) ?? {} };
+}
+export async function listCloudBackups(): Promise<CloudBackupMeta[]> {
+  const client = requireBackupClient();
+  const { data, error } = await client.from('fleet_backups').select('id,created_at,created_by,label,kind,counts').order('created_at',{ascending:false}).limit(50);
+  if (error) throw new Error(isMissingTableError(error) ? 'Tabela fleet_backups ainda não criada. Execute a migração em supabase/schema.sql no Supabase.' : formatSupabaseError(error));
+  return (data ?? []).map((r:any)=>({ id:String(r.id), createdAt:String(r.created_at), createdBy:String(r.created_by??''), label:String(r.label??''), kind:String(r.kind??'manual'), counts:(r.counts as Record<string,number>)??{} }));
+}
+export async function getCloudBackup(id: string): Promise<{ meta: CloudBackupMeta; data: FleetBackupData } | null> {
+  const client = requireBackupClient();
+  const { data, error } = await client.from('fleet_backups').select('*').eq('id', id).maybeSingle();
+  if (error) throw new Error(isMissingTableError(error) ? 'Tabela fleet_backups ainda não criada. Execute a migração em supabase/schema.sql no Supabase.' : formatSupabaseError(error));
+  if (!data) return null;
+  return { meta:{ id:String(data.id), createdAt:String(data.created_at), createdBy:String(data.created_by??''), label:String(data.label??''), kind:String(data.kind??'manual'), counts:(data.counts as Record<string,number>)??{} }, data: data.data as FleetBackupData };
+}
+export async function deleteCloudBackup(id: string): Promise<void> {
+  const client = requireBackupClient();
+  const { error } = await client.from('fleet_backups').delete().eq('id', id);
+  if (error) throw new Error(formatSupabaseError(error));
 }

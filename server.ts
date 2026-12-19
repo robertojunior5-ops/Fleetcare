@@ -48,6 +48,10 @@ import {
   upsertVehicleInSupabase,
   verifyPasswordViaSupabaseAuth,
   verifySupabaseConnection,
+  createCloudBackup,
+  listCloudBackups,
+  getCloudBackup,
+  deleteCloudBackup,
   type StoredUserRecord,
 } from './server/supabase.ts';
 
@@ -969,12 +973,14 @@ export async function createApp() {
         }
 
         clearLoginFailures(attemptKey);
+        const stampedUser: StoredUserRecord = { ...user, lastLoginAt: new Date().toISOString() };
+        await persistUpdatedUser(stampedUser, users, storage).catch(() => {});
         const token = signToken(user.id);
         return {
           status: 200,
           body: {
             token,
-            user: sanitizeUser(user),
+            user: sanitizeUser(stampedUser),
           },
         };
       })();
@@ -1960,6 +1966,45 @@ export async function createApp() {
       }
     }
   );
+
+
+  app.get('/api/fleet/backups', requireAuth, requireBackup, async (_req, res) => {
+    try { res.json({ backups: await listCloudBackups() }); }
+    catch (err) { res.status(500).json({ error: err instanceof Error ? err.message : 'Erro ao listar backups em nuvem.' }); }
+  });
+  app.post('/api/fleet/backups', requireAuth, requireBackup, async (req: AuthenticatedRequest, res) => {
+    try {
+      const boot = await fetchFleetBootstrap();
+      if (!boot.configured || !boot.schemaReady || !boot.data) { res.status(503).json({ error: boot.error || 'Supabase não configurado para backup em nuvem.' }); return; }
+      const label = sanitizeText((req.body as any)?.label, 120) || 'Backup manual';
+      const kind = (req.body as any)?.kind === 'safety' ? 'safety' : 'manual';
+      const backup = await createCloudBackup(boot.data, req.authUser?.username || 'admin', label, kind);
+      res.json({ backup });
+    } catch (err) { res.status(500).json({ error: err instanceof Error ? err.message : 'Erro ao criar backup em nuvem.' }); }
+  });
+  app.get('/api/fleet/backups/:id', requireAuth, requireBackup, async (req, res) => {
+    try {
+      const found = await getCloudBackup(req.params.id);
+      if (!found) { res.status(404).json({ error: 'Backup não encontrado.' }); return; }
+      res.json({ backup: found.meta, data: found.data });
+    } catch (err) { res.status(500).json({ error: err instanceof Error ? err.message : 'Erro ao baixar backup.' }); }
+  });
+  app.delete('/api/fleet/backups/:id', requireAuth, requireBackup, async (req, res) => {
+    try { await deleteCloudBackup(req.params.id); res.json({ ok: true }); }
+    catch (err) { res.status(500).json({ error: err instanceof Error ? err.message : 'Erro ao excluir backup.' }); }
+  });
+  app.post('/api/fleet/backups/:id/restore', requireAuth, requireBackup, async (req: AuthenticatedRequest, res) => {
+    try {
+      const found = await getCloudBackup(req.params.id);
+      if (!found) { res.status(404).json({ error: 'Backup não encontrado.' }); return; }
+      const boot = await fetchFleetBootstrap();
+      if (!boot.configured || !boot.schemaReady || !boot.data) { res.status(503).json({ error: boot.error || 'Supabase não configurado.' }); return; }
+      const safety = await createCloudBackup(boot.data, req.authUser?.username || 'admin', 'Segurança automática antes de restaurar', 'safety');
+      const mode = (req.body as any)?.mode === 'merge' ? 'merge' : 'replace';
+      await syncFleetDataInSupabase(found.data, mode);
+      res.json({ ok: true, safetyBackupId: safety.id });
+    } catch (err) { res.status(500).json({ error: err instanceof Error ? err.message : 'Erro ao restaurar backup em nuvem.' }); }
+  });
 
   app.put('/api/fleet/sync', requireAuth, requireBackup, async (req, res) => {
     try {

@@ -197,6 +197,7 @@ export interface SystemUser {
   active: boolean;
   permissions: UserPermissions;
   createdAt: string;
+  lastLoginAt?: string | null;
   isEnvAdmin?: boolean;
 }
 
