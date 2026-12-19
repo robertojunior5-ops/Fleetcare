@@ -27,11 +27,23 @@ interface RecoveryParams {
   isRecoveryPath: boolean;
   accessToken: string;
   tokenHash: string;
+  linkError: string;
+}
+
+function translateRecoveryLinkError(errorCode: string, errorDescription: string): string {
+  const combined = `${errorCode} ${errorDescription}`.toLowerCase();
+  if (combined.includes('otp_expired') || combined.includes('expired')) {
+    return 'O link de recuperação expirou ou já foi utilizado. Solicite um novo link.';
+  }
+  if (combined.includes('access_denied') || combined.includes('invalid')) {
+    return 'Link de recuperação inválido ou não autorizado. Solicite um novo link.';
+  }
+  return errorDescription || 'Link de redefinição inválido ou expirado. Solicite um novo link de recuperação.';
 }
 
 function extractRecoveryFromLocation(): RecoveryParams {
   if (typeof window === 'undefined') {
-    return { isRecoveryPath: false, accessToken: '', tokenHash: '' };
+    return { isRecoveryPath: false, accessToken: '', tokenHash: '', linkError: '' };
   }
 
   const pathname = window.location.pathname;
@@ -44,16 +56,32 @@ function extractRecoveryFromLocation(): RecoveryParams {
   const hashType = hashParams.get('type');
   const queryType = searchParams.get('type');
   const accessToken = hashParams.get('access_token') ?? '';
-  const tokenHash = searchParams.get('token_hash') ?? hashParams.get('token_hash') ?? '';
+  const tokenHash =
+    searchParams.get('token_hash') ||
+    hashParams.get('token_hash') ||
+    (queryType === 'recovery' ? searchParams.get('token') || '' : '') ||
+    (hashType === 'recovery' ? hashParams.get('token') || '' : '');
+
+  const rawError = searchParams.get('error') ?? hashParams.get('error') ?? '';
+  const rawErrorCode = searchParams.get('error_code') ?? hashParams.get('error_code') ?? '';
+  const rawErrorDesc =
+    searchParams.get('error_description') ?? hashParams.get('error_description') ?? '';
+  const hasLinkError = Boolean(rawError || rawErrorCode || rawErrorDesc);
 
   const isRecoveryPath =
     pathname === '/redefinir-senha' ||
     hashType === 'recovery' ||
     queryType === 'recovery' ||
     Boolean(accessToken && hashType === 'recovery') ||
-    Boolean(tokenHash && queryType === 'recovery');
+    Boolean(tokenHash && (queryType === 'recovery' || hashType === 'recovery')) ||
+    (pathname === '/redefinir-senha' && hasLinkError);
 
-  return { isRecoveryPath, accessToken, tokenHash };
+  const linkError =
+    isRecoveryPath && hasLinkError
+      ? translateRecoveryLinkError(rawErrorCode || rawError, rawErrorDesc)
+      : '';
+
+  return { isRecoveryPath, accessToken, tokenHash, linkError };
 }
 
 export function LoginView({
@@ -110,7 +138,7 @@ export function LoginView({
     }
     if (nextMode === 'login' && window.location.pathname === '/redefinir-senha') {
       window.history.replaceState(null, '', '/');
-      setRecoveryParams({ isRecoveryPath: false, accessToken: '', tokenHash: '' });
+      setRecoveryParams({ isRecoveryPath: false, accessToken: '', tokenHash: '', linkError: '' });
     }
   };
 
@@ -439,7 +467,8 @@ export function LoginView({
                     role="alert"
                     className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/70 rounded-lg px-3 py-2.5"
                   >
-                    Link de redefinição inválido ou expirado. Solicite um novo link de recuperação.
+                    {recoveryParams.linkError ||
+                      'Link de redefinição inválido ou expirado. Solicite um novo link de recuperação.'}
                   </div>
                   <button
                     type="button"

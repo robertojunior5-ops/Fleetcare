@@ -1007,6 +1007,15 @@ export async function createApp() {
 
   app.post('/api/auth/forgot-password', async (req, res) => {
     try {
+      if (!getSupabaseConfig()) {
+        res.status(503).json({
+          supabaseConfigured: false,
+          error:
+            'A recuperação por e-mail requer integração ativa com o Supabase. Configure SUPABASE_URL, SUPABASE_ANON_KEY e SUPABASE_SERVICE_ROLE_KEY nas variáveis de ambiente ou solicite ao administrador a redefinição em Configurações → Usuários.',
+        });
+        return;
+      }
+
       const body = req.body as Record<string, unknown>;
       const identifier = normalizeUsername(body?.identifier ?? body?.email);
       if (!identifier) {
@@ -1042,13 +1051,17 @@ export async function createApp() {
         return;
       }
 
-      // Build safe redirect URL from configured APP_URL or trusted request origin
+      // Build safe redirect URL strictly from APP_URL or a same-host request Origin
       let baseOrigin = '';
       const configuredAppUrl = (process.env.APP_URL ?? '').trim();
       if (configuredAppUrl) {
         try {
           const parsed = new URL(configuredAppUrl);
-          if (parsed.protocol === 'https:' || parsed.hostname === 'localhost') {
+          if (
+            parsed.protocol === 'https:' ||
+            (parsed.protocol === 'http:' &&
+              (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'))
+          ) {
             baseOrigin = parsed.origin;
           }
         } catch {
@@ -1057,13 +1070,20 @@ export async function createApp() {
       }
       if (!baseOrigin) {
         const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
-        if (reqOrigin) {
+        const forwardedHost =
+          typeof req.headers['x-forwarded-host'] === 'string'
+            ? req.headers['x-forwarded-host'].split(',')[0].trim().toLowerCase()
+            : '';
+        const requestHost = (forwardedHost || req.headers.host || '').trim().toLowerCase();
+        if (reqOrigin && requestHost) {
           try {
             const parsed = new URL(reqOrigin);
+            const matchesHost = parsed.host.toLowerCase() === requestHost;
             if (
-              parsed.protocol === 'https:' ||
-              (parsed.protocol === 'http:' &&
-                (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'))
+              matchesHost &&
+              (parsed.protocol === 'https:' ||
+                (parsed.protocol === 'http:' &&
+                  (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')))
             ) {
               baseOrigin = parsed.origin;
             }
@@ -1081,11 +1101,19 @@ export async function createApp() {
         `${baseOrigin}/redefinir-senha`
       );
       if (!result.ok) {
-        res.status(result.rateLimited ? 429 : result.networkError ? 503 : 400).json({
-          error:
-            result.error ||
-            'Não foi possível enviar o e-mail de recuperação de senha no momento.',
-        });
+        res
+          .status(
+            result.rateLimited
+              ? 429
+              : result.notConfigured || result.networkError
+                ? 503
+                : 400
+          )
+          .json({
+            error:
+              result.error ||
+              'Não foi possível enviar o e-mail de recuperação de senha no momento.',
+          });
         return;
       }
 
@@ -1101,12 +1129,29 @@ export async function createApp() {
 
   app.post('/api/auth/reset-password', async (req, res) => {
     try {
+      const attemptKey = getLoginAttemptKey(req, 'reset-password');
+      if (isLoginRateLimited(attemptKey)) {
+        res.status(429).json({
+          error: 'Muitas tentativas de redefinição. Aguarde alguns minutos antes de tentar novamente.',
+        });
+        return;
+      }
+
+      if (!getSupabaseConfig()) {
+        res.status(503).json({
+          supabaseConfigured: false,
+          error: 'Integração com o Supabase não configurada neste servidor.',
+        });
+        return;
+      }
+
       const body = req.body as Record<string, unknown>;
       const accessToken = typeof body?.accessToken === 'string' ? body.accessToken.trim() : '';
       const tokenHash = typeof body?.tokenHash === 'string' ? body.tokenHash.trim() : '';
       const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : '';
 
       if (!accessToken && !tokenHash) {
+        recordLoginFailure(attemptKey);
         res.status(400).json({
           error: 'Link de recuperação inválido ou expirado. Solicite um novo link.',
         });
@@ -1124,11 +1169,14 @@ export async function createApp() {
       });
 
       if (!recovery.ok) {
+        recordLoginFailure(attemptKey);
         res.status(400).json({
           error: recovery.error || 'Não foi possível atualizar a senha.',
         });
         return;
       }
+
+      clearLoginFailures(attemptKey);
 
       const { users, storage } = await getAllUsers();
       const normalizedEmail = recovery.email ? recovery.email.toLowerCase() : '';

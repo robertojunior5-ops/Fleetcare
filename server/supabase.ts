@@ -710,13 +710,20 @@ export async function verifyPasswordViaSupabaseAuth(
 export async function sendSupabasePasswordRecoveryEmail(
   email: string,
   redirectTo: string
-): Promise<{ ok: boolean; networkError?: boolean; rateLimited?: boolean; error?: string }> {
+): Promise<{
+  ok: boolean;
+  networkError?: boolean;
+  rateLimited?: boolean;
+  notConfigured?: boolean;
+  error?: string;
+}> {
   const cfg = getSupabaseConfig();
   if (!cfg) {
     return {
       ok: false,
+      notConfigured: true,
       error:
-        'A recuperação por e-mail requer integração ativa com o Supabase. Caso não utilize e-mail, solicite ao administrador a redefinição em Configurações → Usuários.',
+        'A recuperação por e-mail requer integração ativa com o Supabase. Configure SUPABASE_URL e SUPABASE_ANON_KEY (e SUPABASE_SERVICE_ROLE_KEY) nas variáveis de ambiente ou solicite ao administrador a redefinição em Configurações → Usuários.',
     };
   }
 
@@ -724,6 +731,7 @@ export async function sendSupabasePasswordRecoveryEmail(
   const ephemeralClient = createClient(cfg.url, anonKey, {
     global: { fetch: supabaseFetch },
     auth: {
+      flowType: 'implicit',
       persistSession: false,
       autoRefreshToken: false,
     },
@@ -739,7 +747,7 @@ export async function sendSupabasePasswordRecoveryEmail(
           error: formatSupabaseError(error),
         };
       }
-      const lower = error.message.toLowerCase();
+      const lower = (error.message ?? '').toLowerCase();
       if (lower.includes('rate limit') || lower.includes('too many') || lower.includes('seconds')) {
         return {
           ok: false,
@@ -748,25 +756,45 @@ export async function sendSupabasePasswordRecoveryEmail(
             'Muitas solicitações de recuperação seguidas. Aguarde alguns minutos antes de tentar novamente.',
         };
       }
-      if (lower.includes('invalid email')) {
+      if (lower.includes('invalid email') || lower.includes('unable to validate email')) {
         return { ok: false, error: 'Informe um endereço de e-mail válido.' };
       }
-      if (
-        lower.includes('redirect') ||
-        lower.includes('not allowed') ||
-        lower.includes('invalid url') ||
-        lower.includes('smtp') ||
-        lower.includes('email provider')
-      ) {
-        console.error('Supabase password recovery configuration error:', error.message);
+      if (lower.includes('not authorized') || lower.includes('email_address_not_authorized')) {
         return {
           ok: false,
           error:
-            'A recuperação por e-mail está mal configurada no Supabase (URL de redirecionamento ou SMTP). Avise o administrador.',
+            'O SMTP padrão do Supabase não autoriza o envio para este e-mail. Configure um servidor SMTP personalizado em Authentication → Emails → SMTP Settings no painel do Supabase.',
         };
       }
-      // Unknown user: keep the generic response for privacy.
-      return { ok: true };
+      if (
+        lower.includes('error sending recovery email') ||
+        lower.includes('smtp') ||
+        lower.includes('unexpected_failure')
+      ) {
+        return {
+          ok: false,
+          error:
+            'O Supabase não conseguiu enviar o e-mail de recuperação. Verifique a configuração de SMTP e os logs de Auth no painel do Supabase.',
+        };
+      }
+      if (lower.includes('redirect') && (lower.includes('not allowed') || lower.includes('invalid'))) {
+        return {
+          ok: false,
+          error: `A URL de redirecionamento (${redirectTo}) não está liberada no Supabase. Adicione-a em Authentication → URL Configuration → Redirect URLs.`,
+        };
+      }
+      if (
+        lower.includes('user not found') ||
+        lower.includes('no user') ||
+        lower.includes('not found')
+      ) {
+        // Privacy safeguard: avoid confirming whether an account exists
+        return { ok: true };
+      }
+      return {
+        ok: false,
+        error: translateSupabaseAuthError(error.message),
+      };
     }
     return { ok: true };
   } catch (err) {
@@ -799,6 +827,7 @@ export async function completeSupabasePasswordRecovery(params: {
       const ephemeralClient = createClient(cfg.url, anonKey, {
         global: { fetch: supabaseFetch },
         auth: {
+          flowType: 'implicit',
           persistSession: false,
           autoRefreshToken: false,
         },
@@ -849,7 +878,12 @@ export async function completeSupabasePasswordRecovery(params: {
       if (lower.includes('same password') || lower.includes('different from the old')) {
         return { ok: false, error: 'A nova senha deve ser diferente da senha atual.' };
       }
-      if (lower.includes('expired') || lower.includes('invalid') || res.status === 401 || res.status === 403) {
+      if (
+        lower.includes('expired') ||
+        lower.includes('invalid') ||
+        res.status === 401 ||
+        res.status === 403
+      ) {
         return {
           ok: false,
           error: 'Link de recuperação expirado ou já utilizado. Solicite um novo e-mail.',
