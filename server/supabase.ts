@@ -748,10 +748,24 @@ export async function sendSupabasePasswordRecoveryEmail(
             'Muitas solicitações de recuperação seguidas. Aguarde alguns minutos antes de tentar novamente.',
         };
       }
-      // For unknown user / security privacy, treat non-network errors gracefully unless invalid email
       if (lower.includes('invalid email')) {
         return { ok: false, error: 'Informe um endereço de e-mail válido.' };
       }
+      if (
+        lower.includes('redirect') ||
+        lower.includes('not allowed') ||
+        lower.includes('invalid url') ||
+        lower.includes('smtp') ||
+        lower.includes('email provider')
+      ) {
+        console.error('Supabase password recovery configuration error:', error.message);
+        return {
+          ok: false,
+          error:
+            'A recuperação por e-mail está mal configurada no Supabase (URL de redirecionamento ou SMTP). Avise o administrador.',
+        };
+      }
+      // Unknown user: keep the generic response for privacy.
       return { ok: true };
     }
     return { ok: true };
